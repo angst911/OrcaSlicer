@@ -68,7 +68,7 @@ on:
         type: boolean
         default: false
       include-macos:
-        description: 'Also build macOS (manual runs on this fork skip it by default)'
+        description: 'Also build macOS (forks skip it unless this is ticked)'
         type: boolean
         default: false
 
@@ -158,7 +158,7 @@ jobs:
           - arm64
           - x86_64
     # Don't run scheduled builds on forks:
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || github.repository == 'OrcaSlicer/OrcaSlicer') && (github.event_name != 'workflow_dispatch' || inputs.include-macos) }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || github.repository == 'OrcaSlicer/OrcaSlicer') && (github.repository == 'OrcaSlicer/OrcaSlicer' || inputs.include-macos) }}
     uses: ./.github/workflows/build_check_cache.yml
     with:
       os: ${{ vars.SELF_HOSTED && 'orca-macos-arm64' || 'macos-15' }}
