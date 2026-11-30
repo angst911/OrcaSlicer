@@ -10,7 +10,7 @@ endif()
 set(SoftFever_VERSION "2.5.3")
 
 # orca-mcp: monotonically increasing fork release ordinal (the N in v<base>-mcp.N
-# release tags on MaxEllis/OrcaSlicer). The in-app update check compares this
+# release tags on angst911/OrcaSlicer, which continues MaxEllis/OrcaSlicer's numbering). The in-app update check compares this
 # against the latest GitHub release tag; scripts/cut-fork-release.sh bumps it
 # at release time. It is monotonic ACROSS base-version bumps (mcp.4 was 2.3.2).
 set(ORCA_MCP_RELEASE "21")
