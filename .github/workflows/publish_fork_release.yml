@@ -46,7 +46,7 @@ jobs:
       - name: Check the run
         run: |
           set -euo pipefail
-          read -r name conclusion sha < <(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '[.name, .conclusion, .head_sha] | @tsv')
+          IFS=$'\t' read -r name conclusion sha < <(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '[.name, .conclusion, .head_sha] | @tsv')
           echo "Run $RUN_ID: $name, $conclusion, $sha"
           [ "$name" = "Build all" ] || { echo "::error::Run $RUN_ID is \"$name\", not Build all"; exit 1; }
           [ "$conclusion" = "success" ] || echo "::warning::Run $RUN_ID concluded '$conclusion'; publishing the packages it did produce"
