@@ -1,0 +1,67 @@
+# orca-mcp fork: attach a finished "Build all" run's Windows x64 and Linux
+# packages to a GitHub release and publish it.
+#
+# Create the release first (it may be a draft) with its tag, title and notes,
+# then run this workflow with the build's run id and that tag. The release is
+# published as the repository's latest release, which is what the in-app update
+# check reads.
+name: Publish fork release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: 'ID of the successful "Build all" run to take the packages from'
+        required: true
+        type: string
+      tag:
+        description: 'Tag of the release to attach them to, e.g. v2.5.3-mcp.21'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    if: github.repository != 'OrcaSlicer/OrcaSlicer'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run-id }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check the run
+        run: |
+          set -euo pipefail
+          read -r name conclusion sha < <(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '[.name, .conclusion, .head_sha] | @tsv')
+          echo "Run $RUN_ID: $name, $conclusion, $sha"
+          [ "$name" = "Build all" ] || { echo "::error::Run $RUN_ID is \"$name\", not Build all"; exit 1; }
+          gh release view "$TAG" > /dev/null || { echo "::error::No release tagged $TAG; create it first"; exit 1; }
+
+      - name: Download the packages
+        run: |
+          set -euo pipefail
+          mkdir -p dl out
+          for a in $(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
+                       --jq '.artifacts[] | select(.expired | not) | .name
+                             | select(test("^OrcaSlicer_(Windows_V[0-9.]+_x64(_portable)?|Linux_ubuntu_[0-9]+(_aarch64)?_V[0-9.]+)$"))'); do
+            gh run download "$RUN_ID" -n "$a" -D "dl/$a"
+            files=$(find "dl/$a" -type f | wc -l)
+            if [ "$files" -eq 1 ]; then
+              cp "$(find "dl/$a" -type f)" out/
+            else
+              (cd "dl/$a" && zip -qr "../../out/$a.zip" .)
+            fi
+          done
+          ls -la out
+          [ "$(ls out | wc -l)" -gt 0 ] || { echo "::error::No packages found in run $RUN_ID"; exit 1; }
+
+      - name: Attach and publish
+        run: |
+          set -euo pipefail
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          gh release upload "$TAG" out/* --clobber
+          gh release edit "$TAG" --draft=false --latest
