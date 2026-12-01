@@ -1,10 +1,11 @@
 # orca-mcp fork: attach a finished "Build all" run's Windows x64 and Linux
 # packages to a GitHub release and publish it.
 #
-# Create the release first (it may be a draft) with its tag, title and notes,
-# then run this workflow with the build's run id and that tag. The release is
-# published as the repository's latest release, which is what the in-app update
-# check reads.
+# Commit the release notes as .github/fork-release-notes/<tag>.md, then run
+# this workflow with the build's run id and the tag. It creates the release on
+# the commit the run built (or reuses one that already has the tag) and
+# publishes it as the repository's latest release, which is what the in-app
+# update check reads.
 name: Publish fork release
 
 on:
@@ -15,8 +16,12 @@ on:
         required: true
         type: string
       tag:
-        description: 'Tag of the release to attach them to, e.g. v2.5.3-mcp.21'
+        description: 'Tag for the release, e.g. v2.5.3-mcp.21'
         required: true
+        type: string
+      title:
+        description: 'Release title (used only when the release is created)'
+        required: false
         type: string
 
 permissions:
@@ -32,14 +37,31 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RUN_ID: ${{ inputs.run-id }}
       TAG: ${{ inputs.tag }}
+      TITLE: ${{ inputs.title }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/fork-release-notes
+
       - name: Check the run
         run: |
           set -euo pipefail
           read -r name conclusion sha < <(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '[.name, .conclusion, .head_sha] | @tsv')
           echo "Run $RUN_ID: $name, $conclusion, $sha"
           [ "$name" = "Build all" ] || { echo "::error::Run $RUN_ID is \"$name\", not Build all"; exit 1; }
-          gh release view "$TAG" > /dev/null || { echo "::error::No release tagged $TAG; create it first"; exit 1; }
+          [ "$conclusion" = "success" ] || echo "::warning::Run $RUN_ID concluded '$conclusion'; publishing the packages it did produce"
+          echo "SHA=$sha" >> "$GITHUB_ENV"
+
+      - name: Create the release
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG exists; attaching to it"
+          else
+            notes=".github/fork-release-notes/$TAG.md"
+            [ -f "$notes" ] || { echo "::error::$notes is missing"; exit 1; }
+            gh release create "$TAG" --draft --target "$SHA" --title "${TITLE:-$TAG}" --notes-file "$notes"
+          fi
 
       - name: Download the packages
         run: |
