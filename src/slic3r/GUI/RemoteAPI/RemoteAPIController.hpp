@@ -54,6 +54,7 @@ public:
     // two can interleave on the GUI thread and corrupt what is being written).
     // GUI thread only.
     static bool api_ui_task_active();          // an API task is on the stack
+    static void note_texture_skipped();        // load_files skipped the texture matcher for an API load
     static void set_backup_in_progress(bool);  // MainFrame brackets export_3mf;
                                                // false flushes deferred API tasks
                                                // (nests: a depth count, so an inner
@@ -102,7 +103,7 @@ public:
     static bool        delete_user_preset(const std::string &type, const std::string &name);
     // Drops the File > Recent entries that name this file.
     static void forget_recent(const std::string &path_utf8);
-    // /slice/status describes the current plate again (after a restore replaced the project).
+    // /slice/status describes the current plate again (after a restore replaced the project, or a plate switch).
     static void slice_state_follows_plate();
     // POST /project/move undone: moves `moved_to` back to `moved_from` (only onto a free name), with the window,
     // recent list and MCP history following as for the move. "" or an error token (file_not_found, exists,
@@ -152,6 +153,25 @@ private:
     Response handle_create_plate(const std::string &body);  // plates: POST /plates
     Response handle_select_plate(int index);                // plates: POST /plates/{i}/select
     Response handle_delete_plate(int index);                // plates: DELETE /plates/{i}
+    Response handle_rename_plate(int index, const std::string &body); // plates: PUT /plates/{i}
+    Response handle_cut_object(uint64_t id, const std::string &body);   // POST /objects/{id}/cut
+    Response handle_add_modifier(uint64_t id, const std::string &body, const char *default_type = "modifier"); // POST /objects/{id}/modifiers and /parts
+    Response handle_put_object_filament(uint64_t id, const std::string &body); // PUT /objects/{id}/filament
+    Response handle_remove_part(uint64_t id, int n);                    // DELETE /objects/{id}/parts/{n}
+    Response handle_object_tool(uint64_t id, const std::string &tool, const std::string &body); // POST /objects/{id}/<tool>
+    Response handle_add_primitive(const std::string &body);             // POST /objects
+    Response handle_align(const std::string &body);                     // POST /align
+    Response handle_put_plate(int index, const std::string &body);      // PUT /plates/{i}: name and plate settings
+    Response handle_order_plate(int index, const std::string &body);    // POST /plates/{i}/order
+    Response handle_add_filament(const std::string &body);              // POST /filaments
+    Response handle_delete_filament(int n, const std::string &body);    // DELETE /filaments/{n}
+    Response handle_paint(uint64_t id, const std::string &body);        // POST /objects/{id}/paint
+    Response handle_texture(uint64_t id, const std::string &body);      // POST /objects/{id}/texture
+    Response handle_publish_project(const std::string &body);           // POST /project/publish
+    Response handle_remove_modifier(uint64_t id, int n);                // DELETE /objects/{id}/modifiers/{n}
+    Response handle_get_layer_gcode();                                  // GET /plate/layer_gcode
+    Response handle_put_layer_gcode(const std::string &body);           // PUT /plate/layer_gcode
+    Response handle_calibration(const std::string &body);               // POST /calibration
     Response handle_put_object_plate(uint64_t id, const std::string &body); // plates: POST /objects/{id}/plate
     Response handle_get_project();                                  // project: GET /project
     Response handle_save_project(const std::string &body);          // project: POST /project/save
@@ -170,6 +190,10 @@ private:
     Response handle_put_slot_mapping(const std::string &body); // CANVAS: PUT /printer/slot_mapping
     Response handle_printer_devices();                           // Device tab: GET /printer/devices
     Response handle_select_printer_device(const std::string &body); // Device tab: PUT /printer/device
+    Response handle_get_plugins();                               // plugins: GET /plugins
+    Response handle_put_plugin_config(const std::string &body);  // plugins: PUT /plugins/config
+    Response handle_run_plugin(const std::string &body);         // plugins: POST /plugins/run
+    Response handle_plugin_run_status();                         // plugins: GET /plugins/run
 
     // CANVAS: the slot list for the selected printer preset. use_cached = take CanvasState::last_info when there is
     // one, else read the printer (MQTT on the calling io thread, never on the GUI thread) and store a good read in

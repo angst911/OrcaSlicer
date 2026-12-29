@@ -61,12 +61,35 @@ Base URL: `http://<host>:13130/api/v1`
 | POST | `/objects/{id}/transform` | Move, rotate (degrees) or scale an object (`translate`, `rotate`, `scale`) |
 | POST | `/objects/{id}/duplicate` | Add one more copy of an object |
 | PUT | `/objects/{id}/config` | Per-object setting overrides |
+| PUT | `/objects/{id}/filament` | Set the filament of an object, or of one of its parts (`filament`, `part`) |
 | PUT | `/objects/{id}/layer_height` | Adaptive layer height (`{"mode":"adaptive","quality"}`) or reset |
 | PUT | `/objects/{id}/height_range` | Settings for a height range of an object (`min_z`, `max_z`, `layer_height`), or `{"clear":true}` |
+| POST | `/objects/{id}/cut` | A level cut at a height above the bed (`height_mm`, `keep`, `flip_lower`) |
+| POST | `/objects/{id}/modifiers` | Add a box, cylinder or sphere modifier with its own settings |
+| DELETE | `/objects/{id}/modifiers/{n}` | Remove the object's `n`-th modifier |
+| POST | `/objects/{id}/parts` | Add a box, cylinder or sphere as a solid part or a negative volume (`type`) |
+| DELETE | `/objects/{id}/parts/{n}` | Remove the object's `n`-th volume, as `parts` in `GET /objects` numbers them |
+| POST | `/objects/{id}/lay_flat` | Lay on face: the largest flat face, or the one facing `normal` |
+| POST | `/objects/{id}/drop` | Drop to bed |
+| POST | `/objects/{id}/repair` | Fix model; reports open edges before and after |
+| POST | `/objects/{id}/reload` | Reload from disk |
+| POST | `/objects/{id}/fill_bed` | Fill the plate with copies (a job; follow it with `GET /jobs/status`) |
+| POST | `/objects/{id}/boolean` | Mesh boolean with another object (`op`, `tool_id`, `keep_tool`) |
+| POST | `/objects/{id}/paint` | Paint supports, seams, colour or fuzzy skin on faces chosen by a filter |
+| POST | `/objects/{id}/texture` | Texture displacement from an image, baked into the mesh |
+| POST | `/objects` | Add a primitive object (`shape`, `size_mm`, `name`) |
+| POST | `/align` | Align or distribute objects (`object_ids`, `how`) |
 | POST | `/arrange` | Arrange all (`202`; follow it with `GET /jobs/status`) |
 | POST | `/orient` | Auto-orient (`202`; follow it with `GET /jobs/status`) |
 | GET | `/jobs/status` | `{"idle"}`: whether an arrange or orient job is still running |
-| GET | `/plate/render` | PNG of the current plate: `view=editor\|preview`, `angle=iso\|top\|front\|left\|right\|rear\|bottom`, `frame=plate\|object`, `width`, `height` |
+| GET | `/plate/render` | PNG of the current plate: `view=editor\|preview`, `angle=iso\|top\|front\|left\|right\|rear\|bottom`, `frame=plate\|object`, `width`, `height`; `yaw`, `pitch` (degrees) and `zoom` turn the camera from `angle` |
+| GET | `/plate/layer_gcode` | The current plate's pauses, filament changes and custom G-code by height |
+| PUT | `/plate/layer_gcode` | Replace that list (`{"items": [...]}`) |
+| POST | `/calibration` | Set up one of the Calibration menu's tests in a new project |
+| GET | `/plugins` | The installed OrcaSlicer plugins, their capabilities and each capability's options |
+| PUT | `/plugins/config` | Set one capability's options (`{"plugin", "capability", "type"?, "config"}`) |
+| POST | `/plugins/run` | Run a plugin's Script capability (`{"plugin", "capability"}`; `202`, follow it with `GET /plugins/run`) |
+| GET | `/plugins/run` | The API-started plugin run: still running, or how it ended |
 | GET | `/presets` | Preset names per type, with system and selected flags |
 | PUT | `/preset` | Select a preset (`{"type":"print\|filament\|printer","name"}`) |
 | POST | `/preset/save` | Save the current settings as a user preset (`{"type","name"}`), no dialog; `slot` saves one filament slot's preset and moves only that slot; a filament save past the temperature safety check needs `allow_temperature_pairs` |
@@ -83,6 +106,11 @@ Base URL: `http://<host>:13130/api/v1`
 | POST | `/plates` | Add a plate (`{"select": true}` by default) |
 | POST | `/plates/{i}/select` | Make plate `i` the current one |
 | DELETE | `/plates/{i}` | Delete plate `i` (its objects are parked beside the bed, not deleted) |
+| PUT | `/plates/{i}` | Rename plate `i` (`{"name"}`), or set its own plate type, print sequence, spiral vase and first-layer filament order |
+| POST | `/plates/{i}/order` | Sort the plate's objects (`by`: name, filament, height, size; `all_plates`) |
+| POST | `/filaments` | Add a filament slot (`preset`, `colour`), or a mixed filament (`mixed`: `components`, `ratios`) |
+| DELETE | `/filaments/{n}` | Remove 1-based filament `n` (`replace_with`) |
+| POST | `/project/publish` | File > Publish 3MF: a shareable copy that pins chosen settings (`path`, `keys`, `require_filament_types`, `overwrite`) |
 | POST | `/objects/{id}/plate` | Move an object onto plate `i` |
 | GET | `/project` | Project name, path, dirty flag, plate and object counts |
 | POST | `/project/save` | File > Save / Save As (`{"path", "overwrite"}`), no dialogs |
@@ -111,9 +139,15 @@ curl -H "X-Api-Token: $TOK" http://localhost:13130/api/v1/status
   "presets": {"printer":"...","print":"...","filaments":["..."]},
   "modified": {"print":["layer_height"],"filament":[],"printer":[]},
   "slice_result_valid": false,
-  "slicing": false
+  "slicing": false,
+  "notices": [ { "level": "warning", "text": "An object is laid over the plate boundaries." } ]
 }
 ```
+`notices` are the warning and error notifications the window has up now, other than the Remote API's own: the
+Prepare tab's plate checks (an object over the plate edge, filament that doesn't suit the bed or nozzle, a prime
+tower outside the plate), the pre-slice checks and the slice's warnings. `level` is `warning`, `serious_warning`
+or `error`. A notification the user closed is gone from the list, and some show only in one tab but are listed
+from either.
 
 ### GET /config
 
@@ -387,6 +421,14 @@ current numbers"; `stats` are then the old slice's. The route asks OrcaSlicer's 
 long: without an answer within 300 ms (a dialog open, say), and while a project loads or the panel restores one,
 the two fields are left out.
 
+`warnings` holds GCodeProcessor's warnings (codes such as `1000C001`) and what the window raises from the slice
+result, each with a `code`: `TOOLPATH_OUTSIDE` (a path beyond the plate), `TOOLPATH_TOO_HIGH` (beyond the max
+print height), `GCODE_PATH_CONFLICT` (two objects' paths cross; with `objects` and `z_mm`), `SLICING_WARNING`
+(a slicing step's warning, such as floating regions or empty layers) and `VALIDATE_WARNING` (a pre-slice check,
+such as objects too close or an acceleration over the printer's limit; with the setting as `key` when it names
+one). The last two carry the object as `objects` when they name one. The route always describes the current plate,
+also after the user switches plates in the window or slices all plates.
+
 ### WS /events
 
 ```
@@ -635,6 +677,16 @@ beside the bed, as the toolbar does, and `objects_moved_off_plate` says how many
 Errors: `404 unknown_plate`, `422 last_plate` (the only plate cannot be deleted),
 `409 slicing`.
 
+### PUT /plates/{i}
+
+```json
+{ "renamed": true, "plate": { "...": "as in GET /plates" } }
+```
+`{"name": "Brackets"}`, up to 250 characters on one line; `""` clears it. Same as the
+plate's own name box: an undo step, and the current plate's G-code is exported again
+when it uses `{plate_name}`. Errors: `404 unknown_plate`, `400 name_must_be_string |
+name_too_long | name_has_line_break`. Builds with it list `plate_name` in `capabilities`.
+
 ### POST /objects/{id}/plate
 
 ```bash
@@ -657,6 +709,242 @@ next plate appears, so `POST /plates` straight after a delete picks them back up
 `404 unknown_object | unknown_plate | unknown_instance`, `422 plate_locked` (the
 target or the plate it sits on is locked; `plate` names which) `| move_failed`,
 `409 slicing`, `400 missing_plate`.
+
+## Editing objects and plates
+
+Builds with these routes list `object_cut`, `modifiers`, `layer_gcode`, `calibration`
+and `render_camera` in `GET /status` `capabilities`.
+
+### POST /objects/{id}/cut
+
+`{"height_mm": 20, "keep": "both", "flip_lower": false}`. A level cut through the
+whole object at `height_mm` above the bed, as the Cut tool's plane cut with no
+connectors. `keep` is `both` (default), `upper` or `lower`. The upper part always
+stands on its cut face; `flip_lower` turns the lower part over onto its own. The
+parts kept replace the object at the end of the object list:
+
+```json
+{ "cut": true, "objects": [{"id": 901, "name": "bracket_A", "size_mm": [40,20,20]}], "warnings": [], "count": 2 }
+```
+The Cut tool offers to repair open edges a cut leaves; this route names them in
+`warnings` instead. Errors: `404 unknown_object`, `409 slicing`, `422 outside_object`
+(with `min_mm`, `max_mm`) `| has_cut_info` (a part from a cut with connectors: use the
+Cut tool) `| cut_failed`.
+
+### POST /objects/{id}/modifiers
+
+```json
+{ "shape": "box", "size_mm": [10, 10, 30], "center_mm": [128, 128, 15],
+  "config": {"sparse_infill_density": "60%"}, "name": "Around the hole" }
+```
+A modifier as the object list's Add modifier menu adds one: level with the bed, at
+its given size whatever the object's rotation and scale. `shape` is `box`, `cylinder`
+(`size_mm` x is the diameter, z the height) or `sphere` (x is the diameter).
+`center_mm` is in plate coordinates; the default is the centre of the object.
+`config` passes the same checks as `PUT /objects/{id}/config`; any refusal adds
+nothing (`422 invalid_config` with `errors` per key). The reply gives the new
+modifier's `index` and the object's `modifiers`, as `GET /objects` lists them
+(`index`, `name`, `center_mm`, `size_mm`, `config`).
+
+### DELETE /objects/{id}/modifiers/{n}
+
+Removes the object's `n`-th modifier (counting modifiers only), as the object list's
+Delete does. Errors: `404 unknown_object | unknown_modifier`.
+
+### GET /plate/layer_gcode, PUT /plate/layer_gcode
+
+What the preview's layer slider sets on the current plate:
+
+```json
+{ "plate": 0, "items": [
+  {"z_mm": 4.2, "type": "pause"},
+  {"z_mm": 10, "type": "color_change", "filament": 2, "color": "#FF0000"},
+  {"z_mm": 12, "type": "tool_change", "filament": 1},
+  {"z_mm": 6, "type": "custom", "gcode": "M117 Insert magnets"} ] }
+```
+`PUT` takes `{"items": [...]}` and replaces the whole list; `[]` clears it. `filament`
+is 1-based; a colour change without `color` takes that filament's colour, and a pause
+may carry a `message`. A custom item whose G-code is not on the plate already needs
+the policy's sensitive edits (`403 blocked_by_remote_api_policy`), as a `*_gcode`
+setting does. The plate's slice result is cleared. Errors: `422 invalid_item` (with
+`index` and `detail`), `409 slicing`.
+
+### POST /calibration
+
+```json
+{ "test": "pressure_advance", "method": "tower", "start": 0, "end": 0.1, "step": 0.002, "if_unsaved": "fail" }
+```
+One of the Calibration menu's tests, with its dialog's value checks: `temperature_tower`
+(`start` <= 500, `end` >= 155, `start` >= `end` + 5), `flow_rate` (`pass` 1 or 2),
+`pressure_advance` (`method` tower, line or pattern; a belt printer takes the tower
+only), `max_volumetric_speed`, `retraction` and `vfa`. `step` defaults to the dialog's
+value. The test replaces the project, so `if_unsaved` answers the unsaved-changes prompt
+as for `POST /project/new`; edited presets are kept. Errors: `400 bad_test | bad_values`,
+`422 unsaved_changes | not_on_belt_printer | not_set_up`, `409 slicing | busy`.
+
+### GET /plate/render camera
+
+`yaw` (-360..360) moves the camera to the right around the framed box, so more of the plate's right side faces it, `pitch` (-90..90)
+looks down more steeply, both in degrees from `angle`; `zoom` (0.05..20) multiplies the
+framing (2 is twice as close). Other values give `400 bad_param`.
+
+## Plugins
+
+The Python plugins installed in OrcaSlicer (main menu > Plugins), so a client can use
+whichever plugins the user has without knowing them in advance. Builds with these routes
+list `plugins` in `GET /status` capabilities.
+
+### GET /plugins
+
+```json
+{ "plugins": [ { "key": "…", "name": "Brim ears", "description": "…", "author": "…", "version": "1.2.0",
+                 "active": true, "loading": false, "from_orcacloud": true,
+                 "capabilities": [ { "type": "script", "name": "Add ears", "enabled": true, "runnable": true,
+                                     "config": { "ear_diameter": 8 } } ] } ],
+  "run": null }
+```
+Every installed package, broken ones included (with `error`); plugins subscribed on
+OrcaCloud but not downloaded are left out. `active` is the Plugins window's Activate box:
+an inactive plugin lists no capabilities. `type` is `printer-connection`, `pages`,
+`script`, `slicing-pipeline`, `resource-texture` and so on. `config` is the capability's
+effective options, a preset's override included, as its Configure page shows them. A
+printer connection's options hold its address and login, so without the policy's sensitive
+edits they are left out and the capability says `"config_locked": true`. `run` is as in
+`GET /plugins/run`.
+
+### PUT /plugins/config
+
+```json
+{ "plugin": "…", "capability": "Add ears", "config": { "ear_diameter": 10 } }
+```
+Replaces the capability's stored options, as Save on its Configure page does. `type` is
+needed only when two of the plugin's capabilities share the name. The reply holds the
+options `before` and the effective `config` now. The panel shows a row without undo:
+plugin options live outside the project, so a restore point does not bring them back.
+Errors: `400 missing_plugin | config_must_be_object | bad_type`, `422 unknown_capability |
+ambiguous_capability`, `403 blocked_by_remote_api_policy` (a printer connection without
+the sensitive edits), `500 save_failed`.
+
+### POST /plugins/run, GET /plugins/run
+
+```json
+{ "plugin": "…", "capability": "Add ears" }
+```
+Runs a Script capability as the Plugins window's Run button does, after taking a restore
+point: a script can change anything the plugin API reaches, the model included. The run
+happens off the GUI thread, so the reply is `202 {"started": true}`; poll `GET /plugins/run`
+until `running` is false:
+
+```json
+{ "run": { "running": false, "plugin": "…", "capability": "Add ears",
+           "result": { "status": "success", "message": "Added 12 ears", "data": "" } } }
+```
+`status` is the script's own `success`, `skipped`, `recoverable_error` or `fatal_error`,
+or `error` (it raised, with the text in `message`) or `cancelled` (the plugin was unloaded
+during the run). `run` is null until the API has started one. Only one API run at a time.
+As with the Run button, an action the plugin has no permission for fails during the run;
+OrcaSlicer then asks the user whether to allow it next time, so a second run can succeed.
+Errors: `400 missing_plugin`, `404 unknown_plugin | unknown_capability`, `422 plugin_not_active | capability_disabled | not_started`,
+`409 plugin_running`.
+
+## OrcaSlicer 2.5 tools
+
+Builds with these routes list `object_tools`, `parts`, `align`, `center_of_mass`,
+`plate_settings`, `filament_add`, `mixed_filaments`, `render_xray`, `render_section`,
+`render_belt`, `publish_3mf`, `paint`, `texture_displacement` and `texture_load_skip`
+in `GET /status` `capabilities`. Each change is one undo step and one row in the MCP
+panel. Refusals: `404 unknown_object`, `409 slicing | job_running`, and `422` with the
+reason for the rest.
+
+### GET /objects: parts and mass
+
+Each object also lists `parts`: every volume that is not a modifier, with its `index`
+(the `n` of `DELETE /objects/{id}/parts/{n}`), `type` (`part`, `negative`,
+`support_enforcer`, `support_blocker`), `name`, `center_mm` and `size_mm`. Modifiers stay
+under `modifiers`. The last solid part can't be removed (`422 last_part`). `mass` gives `center_of_mass_mm`, `volume_mm3`, `footprint_area_mm2`
+and `com_inside_footprint_mm`: how far the centre of mass sits inside the outline of
+the first layer, negative when it is outside (the object may tip).
+
+### PUT /objects/{id}/filament
+
+Builds with this route list `object_filament` in `GET /status` `capabilities`. `{"filament": 2}` puts the whole object
+on filament slot 2, as Change Filament in the object list does: its solid parts lose a filament of their own.
+`{"filament": 2, "part": 1}` changes only that solid part, by its `index` in `parts`; `"filament": 0` puts the part
+back to the object's. The reply lists the object's `filament` and `parts`. Colour painted on the object stays.
+`GET /objects` gives `filament` (1-based) for each object and each solid part: the slot it prints with, whether set on
+the part or taken from the object. Errors: `400 bad_filament | bad_part_index`, `404 unknown_object`, `409 slicing`,
+`422 unknown_filament` (with `count`) `| unknown_part` (with `parts`).
+
+### Object tools
+
+`POST /objects/{id}/lay_flat` takes an optional `normal` ([x, y, z], the outward
+direction of the face to put down, plate axes); without it the largest flat face goes
+down; the flat face nearest that direction is used and `face_normal` says which.
+`422 no_flat_face | no_face_that_way`. `drop` moves the object down to the bed.
+`repair` runs Fix model and answers `open_edges_before` and `open_edges_after`.
+`reload` refuses `422 no_source_file | source_file_missing`. `fill_bed` starts the
+Fill bed job and answers `started`. `boolean` takes `{"op": "union" | "difference" |
+"intersection", "tool_id": n, "keep_tool": false}`, works on the two objects where
+they stand, and keeps `id`'s settings.
+
+`POST /objects/{id}/parts` takes the body of `POST /objects/{id}/modifiers` with
+`type` `part` (default) or `negative`; `config` is optional, and its `extruder` is the part's filament. `POST /objects` adds a
+new object `{"shape", "size_mm", "name"}`. `POST /align` takes `object_ids` (two or
+more; three for `distribute_*`) and `how`: `x_min`, `x_max`, `x_center`, the same for
+`y` and `z`, or `distribute_x|y|z`.
+
+### Plate settings and order
+
+`PUT /plates/{i}` also takes `bed_type` (a plate type name such as `Textured PEI Plate`),
+`print_sequence` (`by layer`, `by object`), `spiral_vase` (boolean) and
+`first_layer_filament_order` (1-based filaments). `null` puts one back to following the
+preset. `GET /plates` lists them under `settings`, `null` where the plate follows the
+preset. A printer that takes one bed type for every plate refuses `bed_type`
+(`422 bed_type_not_supported`), as the dialog greys it out. `POST /plates/{i}/order` sorts the objects, as the object list's Order By.
+
+### Filament slots
+
+`POST /filaments` adds a slot: `preset` (default the last slot's) and `colour`. With
+`{"mixed": {"components": [1, 2], "ratios": [70, 30]}}` it adds a mixed filament that
+blends those physical filaments; `ratios` are whole percentages adding to 100,
+an even split by default. `DELETE /filaments/{n}` removes slot `n`; `replace_with`
+picks the slot that objects and paint move to. A mixed filament that blended slot `n`
+stays and is broken, as in the window; the reply then lists those slots in `broken_mixed_filaments`.
+`422 last_filament | unknown_filament`.
+
+### Painting and texture
+
+`POST /objects/{id}/paint` takes `what` (`support`, `seam`, `color`, `fuzzy_skin`),
+`state` (`enforce`, `block`, `erase`; `paint` or `erase` for colour, with `filament`)
+and a face filter: `faces` (`all`, `sides`, `top`, `bottom`, `overhangs` with
+`overhang_angle`, default 45), `z_min_mm`, `z_max_mm`, and `box_min_mm` with
+`box_max_mm`. Whole triangles are painted. `422 no_faces | tool_open` (a painting tool
+is open in the window and would write its own copy back).
+
+`POST /objects/{id}/texture` takes `image` (a PNG or JPEG path), `depth_mm` (default
+0.4), `tile_mm` (12.5), `invert` and the same face filter, and bakes the displacement
+into the mesh as the Texture displacement tool's Bake does. It can take minutes.
+
+### X-ray, section and belt views
+
+`GET /plate/render` takes `xray=1` (editor view, see-through), `section_axis=x|y|z`
+with `section_mm` (editor view, the models cut there with the low side shown) and, on
+a belt printer, `belt=designed|raw` for the preview (`422 not_belt_printer` on any other).
+
+### POST /project/publish
+
+`{"path": "/out/model.3mf", "keys": [...], "require_filament_types": true, "overwrite": false}`.
+File > Publish 3MF with no dialog: a copy of the project that pins only `keys` (default:
+the settings changed from the system presets, as the dialog ticks them) and records each
+filament's type. The project's own file is not touched. An existing file needs `overwrite`
+and the file-change box in Preferences, as `POST /project/save` (`409 exists`, `403
+blocked_by_remote_api_policy`). `422 empty | unknown_key | publish_failed`.
+
+### Textured models
+
+`POST /model` loads a textured OBJ or 3MF as geometry only, instead of opening the
+texture-to-filament matcher dialog that would hold the request; the reply then has
+`texture_skipped` saying so.
 
 ## Project files
 
