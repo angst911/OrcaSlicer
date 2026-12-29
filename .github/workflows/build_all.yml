@@ -111,10 +111,11 @@ jobs:
       fail-fast: false
       # SELF_HOSTED skips arm64 (no arm self-hosted server). amd64's empty arch
       # is load-bearing: it keeps the historical 'linux-clang' deps cache key and
-      # the unsuffixed asset names.
+      # the unsuffixed asset names. Forks build x86_64 only.
       matrix:
         include: ${{ fromJSON(vars.SELF_HOSTED
           && '[{"arch":"","os":"orca-lnx-server"}]'
+          || github.repository != 'OrcaSlicer/OrcaSlicer' && '[{"arch":"","os":"ubuntu-24.04"}]'
           || '[{"arch":"","os":"ubuntu-24.04"},{"arch":"aarch64","os":"ubuntu-24.04-arm"}]') }}
     # Don't run scheduled builds on forks:
     if: ${{ !cancelled() && (github.event_name != 'schedule' || github.repository == 'OrcaSlicer/OrcaSlicer') }}
@@ -190,7 +191,7 @@ jobs:
   unit_tests_linux_aarch64:
     name: Linux aarch64
     needs: build_linux
-    if: ${{ !cancelled() && success() && !vars.SELF_HOSTED }}
+    if: ${{ !cancelled() && success() && !vars.SELF_HOSTED && github.repository == 'OrcaSlicer/OrcaSlicer' }}
     uses: ./.github/workflows/unit_tests.yml
     with:
       os: ubuntu-24.04-arm
@@ -229,18 +230,18 @@ jobs:
   # Profile-only PRs are covered by check_profiles.yml's nightly binary; this
   # covers src/engine PRs with the PR-built binary.
   slice_check_linux:
-    name: Slice check (Linux ${{ vars.SELF_HOSTED && 'x86_64' || 'aarch64' }})
+    name: Slice check (Linux ${{ (vars.SELF_HOSTED || github.repository != 'OrcaSlicer/OrcaSlicer') && 'x86_64' || 'aarch64' }})
     needs: build_linux
     if: ${{ !cancelled() && success() }}
-    # Follows whichever Linux leg built the validator.
-    runs-on: ${{ vars.SELF_HOSTED && 'orca-lnx-server' || 'ubuntu-24.04-arm' }}
+    # Follows whichever Linux leg built the validator (x86_64 on forks, which build no aarch64).
+    runs-on: ${{ vars.SELF_HOSTED && 'orca-lnx-server' || github.repository != 'OrcaSlicer/OrcaSlicer' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
       - name: Download profile validator
         uses: actions/download-artifact@v8
         with:
-          name: ${{ github.sha }}-profile-validator-linux-${{ vars.SELF_HOSTED && 'x86_64' || 'aarch64' }}
+          name: ${{ github.sha }}-profile-validator-linux-${{ (vars.SELF_HOSTED || github.repository != 'OrcaSlicer/OrcaSlicer') && 'x86_64' || 'aarch64' }}
           path: validator-bin
       - name: Validate slice (expand custom g-code)
         timeout-minutes: 60
@@ -288,12 +289,11 @@ jobs:
         - /var/lib/flatpak
     strategy:
       fail-fast: false
+      # Forks build x86_64 only.
       matrix:
-        variant:
-          - arch: x86_64
-            runner: ubuntu-24.04
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
+        variant: ${{ fromJSON(github.repository != 'OrcaSlicer/OrcaSlicer'
+          && '[{"arch":"x86_64","runner":"ubuntu-24.04"}]'
+          || '[{"arch":"x86_64","runner":"ubuntu-24.04"},{"arch":"aarch64","runner":"ubuntu-24.04-arm"}]') }}
     # Don't run scheduled builds on forks; skip entirely on self-hosted runners
     if: ${{ !cancelled() && !vars.SELF_HOSTED && (github.event_name != 'schedule' || github.repository == 'OrcaSlicer/OrcaSlicer') }}
 
@@ -522,7 +522,7 @@ jobs:
   unit_tests_flatpak_aarch64:
     name: Flatpak aarch64
     needs: flatpak
-    if: ${{ !cancelled() && success() }}
+    if: ${{ !cancelled() && success() && github.repository == 'OrcaSlicer/OrcaSlicer' }}
     uses: ./.github/workflows/unit_tests_flatpak.yml
     with:
       os: ubuntu-24.04-arm
