@@ -602,13 +602,12 @@ void set_log_path_and_level(const std::string& file, unsigned int level)
 		);
 		// Drop a record the file cannot take instead of throwing out of the logging call.
 		g_log_sink->set_exception_handler([] {});
+#ifndef _WIN32
+		install_crash_report(full_path.string() + ".crash");
+#endif
 	}
 
 	shutdown_console_logging();
-
-#ifndef _WIN32
-	install_crash_report(full_path.string() + ".crash");
-#endif
 
 #ifdef SLIC3R_CONSOLE_LOG
 	auto console_backend = boost::make_shared<sinks::text_ostream_backend>();
