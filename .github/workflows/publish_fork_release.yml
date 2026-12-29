@@ -69,7 +69,7 @@ jobs:
           mkdir -p dl out
           for a in $(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
                        --jq '.artifacts[] | select(.expired | not) | .name
-                             | select(test("^OrcaSlicer_(Windows_V[0-9.]+_x64(_portable)?|Linux_ubuntu_[0-9]+(_aarch64)?_V[0-9.]+)$"))'); do
+                             | select(test("^OrcaSlicer_(Windows_V[0-9.]+_x64(_portable)?|Linux_ubuntu_[0-9]+_V[0-9.]+)$"))'); do
             gh run download "$RUN_ID" -n "$a" -D "dl/$a"
             files=$(find "dl/$a" -type f | wc -l)
             if [ "$files" -eq 1 ]; then
